@@ -1,0 +1,29 @@
+DICHOTOMY TREE 0.1.0: install and first try
+
+INSTALL (once per Mac)
+1. Unzip.
+2. Double-click Install-Unofficial-Plugin.command in this folder. It asks for your Mac password once and installs
+   the Audio Unit (Dichotomy Tree.component) for all users. It does not install the VST3.
+   If the Mac refuses to open it: open Terminal and run
+       xattr -dr com.apple.quarantine ~/Downloads/DichotomyTree-macOS
+   (adjust the path if you unzipped elsewhere), then double-click it again.
+3. Open Logic. If Dichotomy Tree is missing: Settings > Plug-in Manager, select Dichotomy Tree,
+   Reset & Rescan Selection.
+
+FIRST TRY
+4. Make a Software Instrument track with a drum kit.
+5. Click an empty MIDI FX slot (above the instrument): Audio Units > particledots > Dichotomy Tree.
+6. Play any key. Each press tosses two coins: a kick or a snare (gate 1) and a closed or open hat (gate 2).
+
+THE MAPPER (only if you want the outputs to move knobs; once per Mac)
+7. In Dichotomy Tree set "Send as" to CC or Both.
+8. In the MIDI FX slot below it: Scripter. Click "Open Script in Editor", select everything and delete it.
+9. Open "Dichotomy Mapper (paste into Scripter).txt" from this folder, select all, copy, paste it into the Script
+   Editor, click "Run Script", and close the editor.
+10. In Scripter's preset menu choose "Save As..." and call it Dichotomy Mapper.
+11. Set "Lane 1 source" to Gate 1 A, open "Lane 1 target", choose "Learn plug-in parameter" and move the knob you
+    want it to switch.
+
+Licence: GNU GPL version 3 or later (LICENSE.txt). The coin-toss logic is ported, and changed, from the open-source
+firmware of Mutable Instruments Branches by Emilie Gillet. Dichotomy Tree is not affiliated with or endorsed by
+Mutable Instruments.

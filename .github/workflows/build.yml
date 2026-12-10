@@ -1,0 +1,267 @@
+name: Build Dichotomy Tree
+
+# Runs automatically every time code is pushed, and can also be started by hand
+# from the Actions tab ("Run workflow").
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine-test:
+    name: Engine self-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run the engine test
+        run: |
+          set +e
+          ( cmake -S . -B build-test -DDICHOTOMY_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release \
+            && cmake --build build-test -j 4 \
+            && ctest --test-dir build-test --output-on-failure -V ) > engine-test.log 2>&1
+          code=$?
+          tail -n 40 engine-test.log
+          # Result is also written as annotations (shown on the run page and readable through the API).
+          if [ $code -ne 0 ]; then
+            echo "::error::ENGINE-TEST: failed (exit code $code)"
+            grep -E "error|FAIL|engine tests:|firmware tests:" engine-test.log | head -15 | while IFS= read -r line; do echo "::error::ENGINE-TEST: $line"; done
+            exit 1
+          fi
+          echo "::notice::ENGINE-TEST: $(grep -h 'engine tests:' engine-test.log | head -n 1)"
+          for key in 'firmware tests:' 'stuck-note fuzz' 'engine CPU:'; do
+            line=$(grep -h "$key" engine-test.log | head -n 1)
+            test -n "$line" || { echo "::error::ENGINE-TEST: no '$key' line: that test did not run"; exit 1; }
+            echo "::notice::ENGINE-TEST: $line"
+          done
+
+  mapper-test:
+    name: Mapper test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the real mapper script on the engine's real MIDI stream
+        run: |
+          set +e
+          node --version
+          ( cmake -S . -B build-test -DDICHOTOMY_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release \
+            && cmake --build build-test --target dichotomy_ccdump -j 4 \
+            && ctest --test-dir build-test -R mapper --output-on-failure -V ) > mapper-test.log 2>&1
+          code=$?
+          tail -n 30 mapper-test.log
+          if [ $code -ne 0 ] || ! grep -q "mapper tests: .* checks, 0 failed" mapper-test.log; then
+            echo "::error::MAPPER-TEST: failed (exit code $code)"
+            grep -E "error|FAIL|mapper tests:" mapper-test.log | head -15 | while IFS= read -r line; do echo "::error::MAPPER-TEST: $line"; done
+            exit 1
+          fi
+          echo "::notice::MAPPER-TEST: $(grep -h 'mapper tests:' mapper-test.log | head -n 1)"
+
+  plugin-check:
+    name: Plugin-layer check (no host)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run DichotomyCheck
+        run: |
+          set +e
+          ( sudo apt-get update \
+            && sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev \
+                 libfreetype-dev libfontconfig1-dev libgl1-mesa-dev \
+            && cmake -S . -B build-check -DDICHOTOMY_BUILD_PLUGIN=OFF -DDICHOTOMY_BUILD_TESTS=OFF -DDICHOTOMY_BUILD_CHECK=ON -DCMAKE_BUILD_TYPE=Release \
+            && cmake --build build-check --target DichotomyCheck -j 4 \
+            && BIN=$(find build-check -type f -name DichotomyCheck -perm -u+x | head -n 1) \
+            && echo "running $BIN" && "$BIN" ) > plugin-check.log 2>&1
+          code=$?
+          tail -n 30 plugin-check.log
+          if [ $code -ne 0 ]; then
+            echo "::error::PLUGIN-CHECK: failed (exit code $code)"
+            grep -E "error|FAIL|plugin checks:" plugin-check.log | head -15 | while IFS= read -r line; do echo "::error::PLUGIN-CHECK: $line"; done
+            exit 1
+          fi
+          echo "::notice::PLUGIN-CHECK: $(grep -h 'plugin checks:' plugin-check.log | head -n 1)"
+          grep -hE 'stuck-note fuzz|drawing at size|control list:' plugin-check.log | while IFS= read -r line; do echo "::notice::PLUGIN-CHECK: $line"; done
+          BIN=$(find build-check -type f -name DichotomyCheck -perm -u+x | head -n 1)
+          "$BIN" --snapshot panel-pictures > /dev/null 2>&1 || { echo "::error::PLUGIN-CHECK: could not draw the panel pictures"; exit 1; }
+
+      - name: Upload the panel pictures
+        uses: actions/upload-artifact@v4
+        with:
+          name: DichotomyTree-panel-pictures
+          path: panel-pictures/*.png
+          if-no-files-found: error
+
+  build-macos:
+    name: Build AU + VST3 (macOS)
+    runs-on: macos-26     # Apple silicon runner; macos-14 is retired by GitHub on 2 Nov 2026
+    permissions:
+      contents: write     # only to put the finished package into a private draft release (last step)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: |
+          set +e
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release > configure.log 2>&1; code=$?
+          tail -n 20 configure.log
+          if [ $code -ne 0 ]; then
+            echo "::error::CONFIGURE: failed (exit code $code)"
+            grep -iE "error" configure.log | head -10 | while IFS= read -r line; do echo "::error::CONFIGURE: $line"; done
+            exit 1
+          fi
+
+      - name: Build AU and VST3
+        run: |
+          set +e
+          cmake --build build --config Release --target DichotomyTree_AU DichotomyTree_VST3 -j 4 > build.log 2>&1; code=$?
+          tail -n 30 build.log
+          if [ $code -ne 0 ]; then
+            echo "::error::BUILD: failed (exit code $code)"
+            grep -E "error:|Error " build.log | head -15 | while IFS= read -r line; do echo "::error::BUILD: $line"; done
+            exit 1
+          fi
+          echo "::notice::BUILD: AU and VST3 compiled"
+
+      - name: Locate the built plugins
+        id: find
+        run: |
+          AU=$(find build -type d -name "Dichotomy Tree.component" | head -n 1)
+          VST3=$(find build -type d -name "Dichotomy Tree.vst3" | head -n 1)
+          echo "AU:   $AU"
+          echo "VST3: $VST3"
+          test -n "$AU"   || { echo "AU bundle not found";   exit 1; }
+          test -n "$VST3" || { echo "VST3 bundle not found"; exit 1; }
+          echo "au=$AU"     >> "$GITHUB_OUTPUT"
+          echo "vst3=$VST3" >> "$GITHUB_OUTPUT"
+
+      - name: Check the build is universal (Apple Silicon + Intel) and runs on macOS 11
+        run: |
+          for bin in "${{ steps.find.outputs.au }}/Contents/MacOS/Dichotomy Tree" "${{ steps.find.outputs.vst3 }}/Contents/MacOS/Dichotomy Tree"; do
+            archs=$(lipo -archs "$bin")
+            echo "$archs"
+            for a in arm64 x86_64; do
+              case " $archs " in *" $a "*) ;; *) echo "::error::UNIVERSAL: $a is missing"; exit 1 ;; esac
+              min=$(vtool -arch $a -show-build "$bin" | awk '$1 == "minos" || $1 == "version" { print $2; exit }')
+              echo "::notice::UNIVERSAL: $a, macOS $min or newer"
+              case "$min" in 10.*|11.*) ;; *) echo "::error::UNIVERSAL: $a needs macOS $min"; exit 1 ;; esac
+            done
+          done
+
+      - name: Sign (ad-hoc, so Apple Silicon Macs will load it)
+        run: |
+          codesign --force --deep --sign - "${{ steps.find.outputs.au }}"
+          codesign --force --deep --sign - "${{ steps.find.outputs.vst3 }}"
+          codesign --verify --deep --strict --verbose=2 "${{ steps.find.outputs.au }}"
+          codesign --verify --deep --strict --verbose=2 "${{ steps.find.outputs.vst3 }}"
+
+      # Both validators are hard gates: if one fails, the build is red.
+      - name: Apple's AU validator (auval)
+        run: |
+          set +e
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          cp -R "${{ steps.find.outputs.au }}" "$HOME/Library/Audio/Plug-Ins/Components/"
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -v aumi Dtre Pdot > auval.log 2>&1; code=$?
+          tail -n 20 auval.log
+          # Result is also written as annotations (shown on the run page and readable through the API).
+          if [ $code -eq 0 ] && grep -q "AU VALIDATION SUCCEEDED" auval.log; then
+            echo "::notice::AUVAL: AU VALIDATION SUCCEEDED"
+          else
+            echo "::error::AUVAL: did not succeed (auval exit code $code)"
+            grep -iE "fail|error|cannot|not found" auval.log | head -8 | while IFS= read -r line; do echo "::error::AUVAL: $line"; done
+            exit 1
+          fi
+
+      # What macOS and Apple's validator read as the plugin's name and maker (Logic's menu comes from these).
+      - name: The name macOS reads
+        run: |
+          set +e
+          WANT="Dichotomy Tree"
+          PLIST=$(/usr/libexec/PlistBuddy -c "Print :AudioComponents:0:name" "${{ steps.find.outputs.au }}/Contents/Info.plist")
+          cat > name.swift <<'SWIFT'
+          import AVFoundation
+          func code(_ s: String) -> OSType { return s.utf8.reduce(0) { ($0 << 8) | OSType($1) } }
+          let d = AudioComponentDescription(componentType: code("aumi"), componentSubType: code("Dtre"),
+                                            componentManufacturer: code("Pdot"), componentFlags: 0, componentFlagsMask: 0)
+          let found = AVAudioUnitComponentManager.shared().components(matching: d)
+          if let c = found.first { print("\(c.manufacturerName)|\(c.name)") } else { print("not found") }
+          SWIFT
+          GOT=$(swift name.swift 2>&1 | tail -n 1)
+          echo "::notice::NAME: Info.plist '$PLIST'; macOS reads maker and name '$GOT'"
+          AUNAME=$(sed -n 's/^AudioUnit Name: //p' auval.log | head -n 1)
+          if [ "$PLIST" != "particledots: $WANT" ] || [ "$GOT" != "particledots|$WANT" ] || [ "$AUNAME" != "$WANT" ]; then
+            echo "::error::NAME: expected maker 'particledots' and name '$WANT' (auval reads '$AUNAME')"
+            exit 1
+          fi
+
+      # pluginval (Tracktion's open-source plugin validator) checks the AU and the VST3 the way hosts use them: loading,
+      # parameters, saving and restoring state, different buffer sizes and sample rates.
+      - name: pluginval (AU and VST3)
+        timeout-minutes: 20
+        run: |
+          set +e
+          curl -sSL --retry 5 --retry-all-errors -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q -o pluginval.zip -d pluginval-bin
+          PV="$(find pluginval-bin -type f -name pluginval -perm -u+x | head -n 1)"
+          echo "pluginval binary: $PV"
+          test -n "$PV" || { echo "::error::PLUGINVAL: could not download pluginval"; exit 1; }
+          "$PV" --version 2>&1 | head -n 1 | while IFS= read -r line; do echo "::notice::PLUGINVAL version: $line"; done
+          failed=0
+          for kind in AU VST3; do
+            if [ "$kind" = "AU" ]; then TARGET="$HOME/Library/Audio/Plug-Ins/Components/Dichotomy Tree.component"; else TARGET="${{ steps.find.outputs.vst3 }}"; fi
+            "$PV" --strictness-level 5 "$TARGET" > "pluginval-$kind.log" 2>&1; code=$?
+            tail -n 25 "pluginval-$kind.log"
+            if [ $code -eq 0 ]; then
+              echo "::notice::PLUGINVAL $kind: passed at strictness level 5"
+            else
+              echo "::error::PLUGINVAL $kind: failed (exit code $code)"
+              grep -iE "fail|error|crash|assert" "pluginval-$kind.log" | head -12 | while IFS= read -r line; do echo "::error::PLUGINVAL $kind: $line"; done
+              failed=1
+            fi
+          done
+          exit $failed
+
+      - name: Package
+        run: |
+          mkdir -p DichotomyTree-macOS
+          cp -R "${{ steps.find.outputs.au }}"   DichotomyTree-macOS/
+          cp -R "${{ steps.find.outputs.vst3 }}" DichotomyTree-macOS/
+          cp auval.log pluginval-AU.log pluginval-VST3.log DichotomyTree-macOS/
+          cp LICENSE DichotomyTree-macOS/LICENSE.txt
+          cp tools/mapper/Dichotomy-Mapper.js "DichotomyTree-macOS/Dichotomy Mapper (paste into Scripter).txt"
+          cp tools/install/INSTALL.txt DichotomyTree-macOS/INSTALL.txt
+          printf '\nSource code of this build:\nhttps://github.com/%s/tree/%s\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> DichotomyTree-macOS/INSTALL.txt
+          # Easy installer for Logic (double-click; same file in every plugin)
+          cp tools/install/Install-Unofficial-Plugin.command DichotomyTree-macOS/
+          chmod +x DichotomyTree-macOS/Install-Unofficial-Plugin.command
+          [ -x DichotomyTree-macOS/Install-Unofficial-Plugin.command ] || { echo "::error::PACKAGE missing Install-Unofficial-Plugin.command"; exit 1; }
+          ditto -c -k --keepParent DichotomyTree-macOS DichotomyTree-macOS.zip
+          ls -l DichotomyTree-macOS DichotomyTree-macOS.zip
+          # Package contents are also written as annotations (readable through the API).
+          unzip -Z1 DichotomyTree-macOS.zip | grep -E "^DichotomyTree-macOS/[^/]+$|Contents/MacOS/Dichotomy Tree$" | while IFS= read -r line; do echo "::notice::ZIP: $line"; done
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: DichotomyTree-macOS
+          path: DichotomyTree-macOS.zip
+          if-no-files-found: error
+
+      # A second way to get the package, besides the Actions page: a private DRAFT release (only people with
+      # access to the repo can see it) holding the same zip. Older drafts of this kind are removed first.
+      # A failure here never fails the build.
+      - name: Private draft release with the package
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[] | select(.draft and (.name | startswith("Dichotomy Tree test build"))) | .id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          gh release create "test-build-${GITHUB_RUN_NUMBER}" DichotomyTree-macOS.zip --draft --target "$GITHUB_SHA" \
+            --title "Dichotomy Tree test build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})" \
+            --notes "Same package as the DichotomyTree-macOS artifact of this run. Draft: not public."
+          echo "::notice::DRAFT-RELEASE: created test-build-${GITHUB_RUN_NUMBER}"

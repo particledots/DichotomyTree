@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<DichotomyTree pluginVersion="0.1.0" zoom="3">
+  <PARAM id="g1Chance" value="10.0"/>
+  <PARAM id="g1Cv" value="45.0"/>
+  <PARAM id="g1In" value="3.0"/>
+  <PARAM id="g1Latch" value="1.0"/>
+  <PARAM id="g1NoteA" value="31.0"/>
+  <PARAM id="g1NoteB" value="38.0"/>
+  <PARAM id="g1Toggle" value="1.0"/>
+  <PARAM id="g2Chance" value="59.0"/>
+  <PARAM id="g2Cv" value="94.0"/>
+  <PARAM id="g2In" value="52.0"/>
+  <PARAM id="g2Latch" value="1.0"/>
+  <PARAM id="g2NoteA" value="80.0"/>
+  <PARAM id="g2NoteB" value="87.0"/>
+  <PARAM id="g2Toggle" value="1.0"/>
+  <PARAM id="outChannel" value="13.0"/>
+  <PARAM id="repeatable" value="1.0"/>
+  <PARAM id="seed" value="24.0"/>
+  <PARAM id="sendAs" value="2.0"/>
+</DichotomyTree>
