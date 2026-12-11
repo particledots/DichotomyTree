@@ -9,7 +9,13 @@ Bernoulli gate) from gate voltages to MIDI.
 **has been changed**: rewritten in portable C++ for MIDI notes. Licence: **GNU GPL version 3 or later** (see `LICENSE`).
 The panel is an original design.
 
-Status: **version 0.1.0, built and checked by machine; not yet tested in Logic.**
+Status: **version 0.1.0 is finished: one milestone of one, tested in Logic on 2026-12-11.**
+
+0.1.0 test result (Bryn, M4 Mac mini with macOS Tahoe and Logic 11.2.2, and Intel Mac with macOS 12.7.8 and Logic 10.7.8):
+"everything works as described", against the ten-step test list (install, both coins, the knob ends, Latch, Toggle,
+Repeatable, CV from CC, the mapper, save and reopen, no stuck notes). CI (run 48670251226): engine test 4,800,379 checks,
+firmware comparison 19,392,263 checks, mapper test 30 checks, plugin-layer check 197 checks, all with no failures; auval
+succeeded (aumi), pluginval level 5 passed (AU and VST3).
 
 Install: unzip the build, double-click `Install-Unofficial-Plugin.command` (see `INSTALL.txt`). In Logic it is in a MIDI FX
 slot under **Audio Units > particledots > Dichotomy Tree**.
